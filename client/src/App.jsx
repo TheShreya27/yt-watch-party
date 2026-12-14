@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, Clapperboard, Copy, MessageCircle, MoreHorizontal, Radio, Send, Users, Video } from 'lucide-react'
+import { ArrowLeft, Check, Clapperboard, Copy, LogIn, LogOut, MessageCircle, MoreHorizontal, Radio, Send, UserPlus, Users, Video } from 'lucide-react'
 import { io } from 'socket.io-client'
 import './App.css'
 import Player from './Player.jsx'
@@ -9,6 +9,8 @@ const SERVER_URL =
   (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1'
     ? 'https://yt-watch-party-x4d7.onrender.com'
     : 'http://localhost:3001')
+
+const AUTH_TOKEN_KEY = 'loop_auth_token'
 
 function RoleBadge({ role }) {
   const style = {
@@ -35,6 +37,14 @@ function App() {
       }),
     []
   )
+  const [authToken, setAuthToken] = useState(() => window.localStorage.getItem(AUTH_TOKEN_KEY) || '')
+  const [authUser, setAuthUser] = useState(null)
+  const [authChecking, setAuthChecking] = useState(() => Boolean(window.localStorage.getItem(AUTH_TOKEN_KEY)))
+  const [authMode, setAuthMode] = useState('login')
+  const [authName, setAuthName] = useState('')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authSubmitting, setAuthSubmitting] = useState(false)
   const [username, setUsername] = useState('')
   const [roomCode, setRoomCode] = useState(() => (
     new URLSearchParams(window.location.search)
@@ -160,13 +170,107 @@ function App() {
     socket.on('request_sent', handleRequestSent)
     socket.on('change_requested', handleChangeRequested)
     socket.on('request_resolved', handleRequestResolved)
-    socket.connect()
+    if (authToken && authUser) {
+      setConnection('connecting')
+      socket.auth = { token: authToken }
+      socket.connect()
+    } else {
+      setConnection('disconnected')
+      socket.disconnect()
+    }
 
     return () => {
       socket.removeAllListeners()
       socket.disconnect()
     }
-  }, [commandRevision, socket])
+  }, [authToken, authUser, commandRevision, socket])
+
+  useEffect(() => {
+    if (!authToken) {
+      setAuthUser(null)
+      setAuthChecking(false)
+      return
+    }
+
+    let cancelled = false
+    setAuthChecking(true)
+    fetch(`${SERVER_URL}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Session expired')
+        return res.json()
+      })
+      .then((data) => {
+        if (cancelled) return
+        setAuthUser(data.user)
+        setUsername((current) => current || data.user.username)
+      })
+      .catch(() => {
+        if (cancelled) return
+        window.localStorage.removeItem(AUTH_TOKEN_KEY)
+        setAuthToken('')
+        setAuthUser(null)
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecking(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [authToken])
+
+  const handleAuthSubmit = async (event) => {
+    event.preventDefault()
+    if (authSubmitting) return
+
+    const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login'
+    const payload = authMode === 'register'
+      ? { username: authName.trim(), email: authEmail.trim(), password: authPassword }
+      : { email: authEmail.trim(), password: authPassword }
+
+    setAuthSubmitting(true)
+    try {
+      const response = await fetch(`${SERVER_URL}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data?.error || 'Authentication failed.')
+      }
+      window.localStorage.setItem(AUTH_TOKEN_KEY, data.token)
+      setAuthToken(data.token)
+      setAuthUser(data.user)
+      setUsername(data.user.username)
+      setAuthPassword('')
+    } catch (error) {
+      setToast(error.message || 'Could not reach the authentication server.')
+    } finally {
+      setAuthSubmitting(false)
+    }
+  }
+
+  const handleLogout = () => {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY)
+    socket.disconnect()
+    setAuthToken('')
+    setAuthUser(null)
+    setUsername('')
+    setRoomId('')
+    setParticipants([])
+    setMessages([])
+    setMessageText('')
+    setPlayerVideoId('')
+    setPlaybackState(null)
+    setPlayerCommand(null)
+    setPendingRequests([])
+    setRequestStatus('')
+    setOpenParticipantMenuId('')
+    myRequestId.current = ''
+  }
 
   useEffect(() => {
     if (!toast) return undefined
@@ -286,6 +390,8 @@ function App() {
     <main className="app-shell relative min-h-screen overflow-hidden px-5 py-6 text-slate-100 sm:px-8 sm:py-9">
       <div className="ambient ambient-one" aria-hidden="true" />
       <div className="ambient ambient-two" aria-hidden="true" />
+      <div className="ambient ambient-three" aria-hidden="true" />
+      <div className="bg-grid" aria-hidden="true" />
 
       <div className="relative mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl flex-col">
         <header className="flex items-center justify-between">
@@ -293,13 +399,141 @@ function App() {
             <span className="brand-mark"><Clapperboard size={19} strokeWidth={2.2} /></span>
             <span className="text-lg font-bold tracking-tight">loop<span className="text-violet-300">.</span></span>
           </a>
-          <div className="flex items-center gap-2.5 rounded-full border border-white/[0.08] bg-white/[0.035] px-3.5 py-2 text-xs text-slate-400">
-            <span className={`h-2 w-2 rounded-full ${connection === 'connected' ? 'bg-emerald-400 shadow-[0_0_10px_#34d399] pulse-indicator' : 'bg-amber-400'}`} />
-            {connection === 'connected' ? 'Server connected' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}
+          <div className="flex items-center gap-3">
+            {authUser && (
+              <div className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.035] px-3 py-1.5 text-xs text-slate-300">
+                <span className="h-2 w-2 rounded-full bg-violet-400" />
+                <span className="max-w-[120px] truncate font-medium">{authUser.username}</span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+                  title="Sign out"
+                >
+                  <LogOut size={12} /> Logout
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-2.5 rounded-full border border-white/[0.08] bg-white/[0.035] px-3.5 py-2 text-xs text-slate-400">
+              <span className={`h-2 w-2 rounded-full ${connection === 'connected' ? 'bg-emerald-400 shadow-[0_0_10px_#34d399] pulse-indicator' : 'bg-amber-400'}`} />
+              {authUser
+                ? (connection === 'connected' ? 'Server connected' : connection === 'connecting' ? 'Connecting' : 'Reconnecting')
+                : 'Sign in required'}
+            </div>
           </div>
         </header>
 
-        {roomId ? (
+        {authChecking ? (
+          <section className="flex flex-1 items-center justify-center py-16">
+            <div className="panel rounded-3xl px-8 py-6 text-center text-sm text-slate-300">
+              Checking your session...
+            </div>
+          </section>
+        ) : !authUser ? (
+          <section className="grid flex-1 items-center gap-12 py-16 lg:grid-cols-[1fr_0.88fr] lg:gap-20">
+            <div className="max-w-xl animate-fade-in-up">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-violet-300/15 bg-violet-300/[0.07] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-violet-200">
+                <Video size={13} /> Your people. Your playback.
+              </div>
+              <h1 className="text-5xl font-bold leading-[1.06] tracking-[-0.055em] text-white sm:text-6xl">
+                Good videos<br />are better <span className="gradient-text">together.</span>
+              </h1>
+              <p className="mt-6 max-w-md text-base leading-7 text-slate-400">
+                Sign in or create an account to start a room, invite friends, and watch YouTube together in real time.
+              </p>
+              <div className="mt-9 flex items-center gap-3 text-xs text-slate-500">
+                <span className="flex -space-x-2">
+                  {['M', 'J', 'A'].map((letter, index) => (
+                    <span key={letter} className={`mini-avatar mini-avatar-${index}`}>{letter}</span>
+                  ))}
+                </span>
+                <span>Authenticated rooms &bull; Real-time sync</span>
+              </div>
+            </div>
+
+            <div className="panel mx-auto w-full max-w-md rounded-3xl p-6 sm:p-8 animate-fade-in-up-delay">
+              <div className="mb-6 flex rounded-xl border border-white/[0.08] bg-black/25 p-1">
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('login')}
+                  className={`flex-1 rounded-lg py-2 text-xs font-semibold transition ${authMode === 'login' ? 'bg-violet-500/25 text-white' : 'text-slate-400 hover:text-white'}`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('register')}
+                  className={`flex-1 rounded-lg py-2 text-xs font-semibold transition ${authMode === 'register' ? 'bg-violet-500/25 text-white' : 'text-slate-400 hover:text-white'}`}
+                >
+                  Create Account
+                </button>
+              </div>
+
+              <div className="mb-6">
+                <p className="text-xs font-semibold uppercase tracking-[0.17em] text-violet-300">
+                  {authMode === 'login' ? 'Welcome back' : 'Get started'}
+                </p>
+                <h2 className="mt-2 text-2xl font-bold tracking-tight text-white">
+                  {authMode === 'login' ? 'Sign in to loop.' : 'Create your account'}
+                </h2>
+              </div>
+
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
+                {authMode === 'register' && (
+                  <div>
+                    <label htmlFor="auth-name" className="field-label">Display name</label>
+                    <input
+                      id="auth-name"
+                      className="text-field"
+                      type="text"
+                      autoComplete="name"
+                      maxLength={32}
+                      required
+                      placeholder="Your name"
+                      value={authName}
+                      onChange={(event) => setAuthName(event.target.value)}
+                    />
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="auth-email" className="field-label">Email</label>
+                  <input
+                    id="auth-email"
+                    className="text-field"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    placeholder="you@example.com"
+                    value={authEmail}
+                    onChange={(event) => setAuthEmail(event.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="auth-password" className="field-label">Password</label>
+                  <input
+                    id="auth-password"
+                    className="text-field"
+                    type="password"
+                    autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+                    minLength={6}
+                    required
+                    placeholder={authMode === 'login' ? 'Enter your password' : 'At least 6 characters'}
+                    value={authPassword}
+                    onChange={(event) => setAuthPassword(event.target.value)}
+                  />
+                </div>
+                <button className="primary-button mt-2 w-full" type="submit" disabled={authSubmitting}>
+                  {authMode === 'login' ? <LogIn size={17} /> : <UserPlus size={17} />}
+                  {authSubmitting
+                    ? 'Please wait...'
+                    : authMode === 'login'
+                      ? 'Sign In'
+                      : 'Create Account'}
+                </button>
+              </form>
+            </div>
+          </section>
+        ) : roomId ? (
           <section className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center py-8 animate-fade-in">
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
               <button

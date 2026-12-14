@@ -2,6 +2,8 @@ const User = require("./User");
 
 const ASSIGNABLE_ROLES = ["Moderator", "Participant"];
 
+const ALLOWED_REACTIONS = ["👍", "❤️", "😂", "🔥", "🎉", "😮"];
+
 class Room {
   constructor(roomId, creator) {
     if (roomId === undefined || roomId === null) {
@@ -129,6 +131,9 @@ class Room {
   getParticipantsList() {
     return [...this.participants.values()];
   }
+
+
+
 
   _assertHost(requesterId) {
     if (requesterId !== this.hostId) {

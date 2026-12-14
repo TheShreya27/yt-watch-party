@@ -11,7 +11,7 @@ Built as the Web3task intern assignment.
 | **Live app (Frontend, Vercel)** | https://yt-watch-party-six.vercel.app |
 | **Backend (Render)** | https://yt-watch-party-x4d7.onrender.com |
 | **Source code** | https://github.com/TheShreya27/yt-watch-party |
-
+| **Demo video** | https://www.youtube.com/watch?v=WHTBXnK-Z3o |
 
 
 
@@ -35,9 +35,10 @@ Built as the Web3task intern assignment.
 - **Request-approval flow:** a Participant cannot change playback directly. They send a request, and a Host or Moderator approves or rejects it
 
 **Bonus**
+- **Authentication** (Sign Up / Sign In at the start using `scrypt` password hashing + HMAC-SHA256 bearer tokens, enforced on Socket.IO handshakes)
 - Real-time **chat** (300-character limit, last 50 messages kept, new joiners receive recent history)
 - **Copy Invite Link** (`/?room=CODE` pre-fills the room code)
-- **OOP-structured** backend (`User`, `Room`, `RoomManager` classes)
+- **OOP-structured** backend (`AuthManager`, `User`, `Room`, `RoomManager` classes)
 - Server-side handling of disconnects, leaving, duplicate joins and host succession
 
 ---
@@ -47,7 +48,7 @@ Built as the Web3task intern assignment.
 | Layer | Technology | Why |
 |---|---|---|
 | Frontend | React + Vite + Tailwind CSS | Fast setup, component-based UI |
-| Backend | Node.js + Express | Simple HTTP server and health check |
+| Backend | Node.js + Express | REST auth routes (`/api/auth/*`), HTTP server and health check |
 | Realtime | **Socket.IO** (WebSockets) | Built-in rooms, reconnection and broadcasting |
 | Video | YouTube IFrame Player API (`react-youtube`) | Embedded and controllable player |
 | Storage | In-memory (`Map`) | Enough for an MVP; see trade-offs |
@@ -88,23 +89,34 @@ sequenceDiagram
 
 ```
 server/
+  auth/
+    AuthManager.js     # user registration, scrypt password hashing, HMAC tokens
   models/
     User.js            # id, socketId, username, role
     Room.js            # participants Map, videoState, role rules
   RoomManager.js       # Map<roomId, Room>, room code generation, cleanup
   socket/
     roomHandler.js     # all Socket.IO event handlers + permission checks
-  server.js            # Express + Socket.IO setup, CORS, /health
+  server.js            # Express + Socket.IO setup, auth routes, socket auth middleware
   socketTest.js        # integration test that talks to a running server
 client/
   src/
-    App.jsx            # lobby, room view, participants, chat, requests
+    App.jsx            # auth screen, lobby, room view, participants, chat, requests
     Player.jsx         # YouTube player + sync logic
 ```
 
+- **`AuthManager`** handles registration, login, `scrypt` password hashing with per-user salts, and HMAC-SHA256 signed bearer tokens verified on both `/api/auth/me` and the Socket.IO handshake.
 - **`Room`** encapsulates room logic: adding and removing users, role rules (`canControlPlayback`, `assignRole`, `removeByHost`, `transferHost`) and the current video state. If the host leaves, the oldest Moderator (else the oldest Participant) becomes the new Host.
 - **`RoomManager`** stores all active rooms and deletes empty ones.
 - **`roomHandler`** is a thin layer that validates input, calls the `Room` methods and broadcasts.
+
+### Auth REST API
+
+| Method | Endpoint | Body / Headers | Description |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | `{ username, email, password }` | Create an account and return `{ token, user }` |
+| `POST` | `/api/auth/login` | `{ email, password }` | Verify credentials and return `{ token, user }` |
+| `GET` | `/api/auth/me` | `Authorization: Bearer <token>` | Validate session token and return `{ user }` |
 
 ---
 
@@ -221,6 +233,7 @@ It checks that a Participant is rejected for `play`, `change_video` and `assign_
 | Variable | Where | Example | Purpose |
 |---|---|---|---|
 | `PORT` | server | `3001` | Server port (Render sets this automatically) |
+| `AUTH_SECRET` | server | `your-secret-key` | Secret used to sign and verify auth tokens |
 | `CLIENT_URL` | server | `https://yt-watch-party-six.vercel.app` | Allowed frontend origin for CORS. No trailing slash |
 | `VITE_SERVER_URL` | client | `https://yt-watch-party-x4d7.onrender.com` | Backend URL used by Socket.IO. No trailing slash |
 
@@ -239,8 +252,8 @@ It checks that a Participant is rejected for `play`, `change_video` and `assign_
 
 | Decision | Reason | Limitation / Future fix |
 |---|---|---|
-| **In-memory room storage** | Fast and simple for an MVP | Rooms are lost when the server restarts. Fix: Redis or a database (persistent rooms) |
-| **`socket.id` as user ID** | No login needed | A page refresh creates a new user who rejoins as Participant. Fix: authentication or a persistent session ID |
+| **In-memory storage (rooms & users)** | Fast and simple for an MVP | Rooms and registered users are lost when the server restarts. Fix: Redis or a database (PostgreSQL / MongoDB) |
+| **`socket.id` as room participant key** | Simple socket tracking | A page refresh reconnects with a new `socket.id` and rejoins as Participant (auth session stays logged in). Fix: map room state to persistent `user.id` |
 | **2-second drift tolerance** | Avoids buffering glitches | Players can differ by up to ~2 seconds |
 | **Single server instance** | Simplicity | Fix: Socket.IO Redis adapter + load balancer for horizontal scaling |
 | **Render free tier** | Free hosting | Cold start of up to ~50 seconds |
@@ -249,10 +262,10 @@ It checks that a Participant is rejected for `play`, `change_video` and `assign_
 
 ## 🔮 Future Improvements
 
-- Authentication (login before joining) and persistent rooms stored in a database
+- Persistent rooms and user accounts stored in a database (PostgreSQL / MongoDB)
 - Horizontal scaling with the Socket.IO Redis adapter and Redis Pub/Sub
 - Emoji reactions on key moments
-- Automated unit tests for the `Room` class
+- Automated unit tests for the `Room` and `AuthManager` classes
 
 ---
 

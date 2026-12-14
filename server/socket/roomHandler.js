@@ -35,10 +35,11 @@ function registerRoomHandlers(io, socket, roomManager) {
   };
 
   const createUser = (username) => {
-    if (typeof username !== "string" || username.trim() === "") {
+    const resolvedName = socket.data?.authUser?.username || username;
+    if (typeof resolvedName !== "string" || resolvedName.trim() === "") {
       throw new Error("A non-empty username is required.");
     }
-    return new User(socket.id, socket.id, username.trim());
+    return new User(socket.id, socket.id, resolvedName.trim());
   };
 
   const getRoom = (roomId) => {

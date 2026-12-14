@@ -1,14 +1,40 @@
+require("dotenv").config();
 const { io } = require("socket.io-client");
 
-const SERVER_URL = process.env.SOCKET_TEST_URL || "http://localhost:5000";
+const PORT = process.env.PORT || 3001;
+const SERVER_URL = process.env.SOCKET_TEST_URL || `http://localhost:${PORT}`;
 const ACK_TIMEOUT_MS = 5000;
 
-function connectSocket() {
+async function registerTestUser(username) {
+  const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let response;
+  try {
+    response = await fetch(`${SERVER_URL}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username,
+        email: `${unique}@test.local`,
+        password: "test-password-123",
+      }),
+    });
+  } catch (error) {
+    throw new Error(`Could not connect to server at ${SERVER_URL}. Start the server first (npm run dev). (${error.message})`);
+  }
+  const data = await response.json();
+  if (!response.ok || !data.token) {
+    throw new Error(data.error || "Could not register test user.");
+  }
+  return data.token;
+}
+
+function connectSocket(token) {
   return new Promise((resolve, reject) => {
     const socket = io(SERVER_URL, {
       autoConnect: false,
       reconnection: false,
       timeout: ACK_TIMEOUT_MS,
+      auth: token ? { token } : undefined,
     });
 
     const handleConnect = () => {
@@ -155,9 +181,16 @@ async function main() {
   let outsiderSocket;
 
   try {
+    const [hostToken, participantToken, lateJoinerToken, outsiderToken] = await Promise.all([
+      registerTestUser("Socket Test Host"),
+      registerTestUser("Socket Test Participant"),
+      registerTestUser("Socket Test Late Joiner"),
+      registerTestUser("Socket Test Outsider"),
+    ]);
+
     [hostSocket, participantSocket] = await Promise.all([
-      connectSocket(),
-      connectSocket(),
+      connectSocket(hostToken),
+      connectSocket(participantToken),
     ]);
 
     const createResponse = await emitWithAck(hostSocket, "create_room", {
@@ -186,7 +219,7 @@ async function main() {
     }
 
     const controlPayload = { roomId };
-    outsiderSocket = await connectSocket();
+    outsiderSocket = await connectSocket(outsiderToken);
     const outsiderMessageError = await emitAndWaitForError(
       outsiderSocket,
       "send_message",
@@ -235,7 +268,7 @@ async function main() {
         throw new Error(`Could not store chat history message ${index}: ${response.error}`);
       }
     }
-    lateJoinerSocket = await connectSocket();
+    lateJoinerSocket = await connectSocket(lateJoinerToken);
     const lateJoinerSync = waitForEvent(lateJoinerSocket, "sync_state");
     const lateJoinerJoin = await emitWithAck(lateJoinerSocket, "join_room", {
       roomId,

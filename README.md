@@ -266,7 +266,7 @@ It checks that a Participant is rejected for `play`, `change_video` and `assign_
 - Horizontal scaling with the Socket.IO Redis adapter and Redis Pub/Sub
 - Emoji reactions on key moments
 - Automated unit tests for the `Room` and `AuthManager` classes
-
+- Reconnection and session recovery.
 ---
 
 ## 👤 Author
